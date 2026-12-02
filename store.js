@@ -1,7 +1,7 @@
 /* MES 交易日誌 — GitHub 資料層
  * 提供和 claude.ai artifact 相同介面的 window.claude.use('db' | 'assets' | 'sample')，
- * 資料存在另一個私人 repo（預設 <owner>/mes-journal-data）的 data/ 底下，
- * 讀寫都用 GitHub API 帶 token，沒有 token 就讀不到。
+ * 資料存在另一個私人 repo 的 data/ 底下，讀寫都用 GitHub API 帶 token，沒有 token 就讀不到。
+ * 資料 repo 不寫在程式裡：第一次用 token 找出它看得到、而且有 data/days/ 的私人 repo，記在這台電腦（localStorage）。
  *   data/days/<YYYY-MM-DD>.json   每個交易日一個檔
  *   data/<collection>.json        其他集合：{ docId: doc }
  *   data/img/<id>.<ext>           圖解筆記的截圖
@@ -21,14 +21,26 @@
   const K = { gh: 'mj-gh-token', ai: 'mj-anthropic-key', model: 'mj-model', repo: 'mj-data-repo' };
   const DEFAULT_MODEL = 'claude-opus-5-5';
 
-  function dataRepo() {
-    const o = LS.get(K.repo);
-    if (o && /^[\w.-]+\/[\w.-]+$/.test(o)) return o.split('/');
-    const host = location.hostname;
-    const owner = host.endsWith('.github.io') ? host.split('.')[0] : 'hsiang689';
-    return [owner, 'mes-journal-data'];
+  let OWNER = '', REPO = '';
+  { const o = LS.get(K.repo); if (o && /^[\w.-]+\/[\w.-]+$/.test(o)) [OWNER, REPO] = o.split('/'); }
+  const repoName = () => (OWNER ? `${OWNER}/${REPO}` : '資料 repo');
+  // 用 token 找資料 repo：這個 token 看得到的私人 repo 裡，data/ 底下有 days/ 和 reviews.json 的那個
+  async function findRepo(t) {
+    const h = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + t };
+    const r = await fetch('https://api.github.com/user/repos?per_page=100&sort=updated', { headers: h, cache: 'no-store' });
+    if (!r.ok) { const e = new Error(r.status === 401 ? 'GitHub token 無效' : 'GitHub 回應 ' + r.status); e.status = r.status; throw e; }
+    for (const x of (await r.json()).filter((x) => x.private)) {
+      const c = await fetch(`https://api.github.com/repos/${x.full_name}/contents/data`, { headers: h, cache: 'no-store' }).catch(() => null);
+      const fs = c && c.ok ? await c.json().catch(() => []) : [];
+      if (Array.isArray(fs) && fs.some((f) => f.name === 'days' && f.type === 'dir') && fs.some((f) => f.name === 'reviews.json')) return x.full_name;
+    }
+    const e = new Error('這個 token 看不到交易資料 repo（找不到有 data/days/ 的私人 repo）'); e.status = 404; throw e;
   }
-  const [OWNER, REPO] = dataRepo();
+  async function ensureRepo() {
+    if (OWNER) return;
+    const t = token(); if (!t) { const e = new Error('no token'); e.status = 401; throw e; }
+    const full = await findRepo(t); [OWNER, REPO] = full.split('/'); LS.set(K.repo, full);
+  }
   const BRANCH = 'main';
   const CFG = (window.MJ_STORE && window.MJ_STORE.colls) || null;
   const COLLS = CFG ? Object.keys(CFG) : ['days', 'reviews', 'handbook', 'cases', 'charts', 'premarket', 'coach', 'drawings'];
@@ -87,6 +99,7 @@
   async function headSha() { const r = await gh(repoPath(`/git/ref/heads/${BRANCH}`)); return r.object.sha; }
 
   async function loadAll() {
+    await ensureRepo();
     const head = await headSha();
     const tree = await gh(repoPath(`/git/trees/${head}?recursive=1`));
     const sha = {}; (tree.tree || []).forEach((e) => { if (e.type === 'blob') sha[e.path] = e.sha; });
@@ -253,7 +266,7 @@
       if (token()) setTimeout(cleanOrphans, 4000);
     }).catch((e) => {
       if (!token()) setStatus('readonly');
-      else setStatus('error', e.status === 401 ? 'GitHub token 無效' : e.status === 404 ? `token 看不到 ${OWNER}/${REPO}` : ('讀不到資料：' + (e.message || e)));
+      else setStatus('error', e.status === 401 ? 'GitHub token 無效' : e.status === 404 ? (OWNER ? `token 看不到 ${repoName()}` : e.message) : ('讀不到資料：' + (e.message || e)));
       throw e;
     });
     return ready;
@@ -407,7 +420,7 @@
     },
   };
   window.MJ = {
-    repo: `${OWNER}/${REPO}`, keys: K, defaultModel: DEFAULT_MODEL, assetUrl, assetBlob,
+    get repo() { return OWNER ? `${OWNER}/${REPO}` : ''; }, keys: K, defaultModel: DEFAULT_MODEL, assetUrl, assetBlob,
     get: LS.get, set: LS.set, status, onStatus: (f) => { statusCbs.push(f); f(status); },
     hasToken: () => !!token(), hasKey: () => !!LS.get(K.ai),
     pending: () => Object.keys(S.ops).length,
@@ -429,8 +442,9 @@
       return { ok: false, msg: 'Anthropic 回應 ' + r.status + (m ? '：' + m : '') };
     },
     async checkToken(t) {
-      const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}`, { headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + t }, cache: 'no-store' });
-      if (!r.ok) return { ok: false, msg: r.status === 401 ? 'token 無效' : r.status === 404 ? `token 看不到 ${OWNER}/${REPO}` : 'GitHub 回應 ' + r.status };
+      // 換 token 時重新找資料 repo，找到就記下來
+      let full; try { full = await findRepo(t); } catch (e) { return { ok: false, msg: e.status === 401 ? 'token 無效' : e.message }; }
+      LS.set(K.repo, full);
       // fine-grained token 的實際權限要等第一次寫入才知道；寫入失敗時右上角會顯示原因
       return { ok: true };
     },

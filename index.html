@@ -1171,7 +1171,7 @@ let MCP=null;const BARST={},BUSY={};
 function barSt(date,t){BARST[date]=t;const e=$('barSt');if(e&&CUR===date)e.textContent=t}
 function barsPlaceholder(day){
   const w=h('div','empty');w.style.cssText='display:grid;gap:8px;justify-items:center';
-  w.append(h('p',null,`${day.label||CUR} 的 K 線還沒補上。部位檢討和統計已經可以用。`),h('p','sub',`收盤後 GitHub Actions 會自動從 Databento 抓 K 線補上，通常幾分鐘內，頁面會自己更新。很久都沒出現的話，到 mes-journal-data 的 Actions 手動執行「補 K 線」。`));
+  w.append(h('p',null,`${day.label||CUR} 的 K 線還沒補上。部位檢討和統計已經可以用。`),h('p','sub',`收盤後 GitHub Actions 會自動從 Databento 抓 K 線補上，通常幾分鐘內，頁面會自己更新。很久都沒出現的話，到資料 repo 的 Actions 手動執行「補 K 線」。`));
   return w}
 function resText(r){if(r==null)return'';if(typeof r==='string')return r;if(typeof r.payload==='string')return r.payload;const c=(r.content||[]).map(b=>b&&b.text||'').join('\n');return c||(r.payload!=null?JSON.stringify(r.payload):'')}
 function pickJson(txt){const i=txt.indexOf('{"chart"');if(i<0)return null;for(let j=txt.lastIndexOf('}');j>i;j=txt.lastIndexOf('}',j-1)){try{return JSON.parse(txt.slice(i,j+1))}catch(e){}}return null}
@@ -1487,11 +1487,11 @@ $('dayPrev').addEventListener('click',()=>stepDay(-1));$('dayNext').addEventList
 
 /* settings dialog + sync status */
 (()=>{
-  const dlg=$('setDlg'),gh=$('setGh'),ai=$('setAi'),md=$('setModel'),msg=$('setMsg');$('setRepo').textContent=MJ.repo;
-  const open=()=>{gh.value=MJ.get(MJ.keys.gh);ai.value=MJ.get(MJ.keys.ai);md.value=MJ.get(MJ.keys.model)||MJ.defaultModel;msg.textContent='';dlg.showModal()};
+  const dlg=$('setDlg'),gh=$('setGh'),ai=$('setAi'),md=$('setModel'),msg=$('setMsg');
+  const open=()=>{$('setRepo').textContent=MJ.repo||'你的交易資料 repo';gh.value=MJ.get(MJ.keys.gh);ai.value=MJ.get(MJ.keys.ai);md.value=MJ.get(MJ.keys.model)||MJ.defaultModel;msg.textContent='';dlg.showModal()};
   $('setBtn').addEventListener('click',open);$('setCancel').addEventListener('click',()=>dlg.close());
   let armed=false;const clr=$('setClear');clr.addEventListener('click',()=>{if(!armed){armed=true;clr.textContent='再按一次確認清除';setTimeout(()=>{armed=false;clr.textContent='清除金鑰'},4000);return}
-    MJ.set(MJ.keys.gh,'');MJ.set(MJ.keys.ai,'');location.reload()});
+    MJ.set(MJ.keys.gh,'');MJ.set(MJ.keys.ai,'');MJ.set(MJ.keys.repo,'');location.reload()});
   $('setForm').addEventListener('submit',async e=>{e.preventDefault();const t=gh.value.trim(),k=ai.value.trim(),m=md.value.trim();
     if(MJ.pending()){msg.textContent='還有資料在儲存，稍等再按一次';return}
     if(t){msg.textContent='檢查 GitHub token…';const r=await MJ.checkToken(t).catch(()=>({ok:false,msg:'連不到 GitHub'}));if(!r.ok){msg.textContent=r.msg;return}}

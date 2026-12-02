@@ -4,7 +4,7 @@
 
 ## 結構
 - 這個 repo（公開）只有網頁程式：`index.html`（單檔，inline script）、`store.js`（`window.claude.use('db'|'assets'|'sample')` 介面，背後是 GitHub API 和 Anthropic API）、`sw.js`、`manifest.webmanifest`、`icons/`。
-- **資料在私人 repo `hsiang689/mes-journal-data`**（`data/`、補 K 線的 `scripts/` 和 Actions）。不要把任何交易資料、截圖、金鑰放進這個公開 repo。
+- **資料在另一個私人 repo**（`data/`、補 K 線的 `scripts/` 和 Actions；名稱不寫在這個公開 repo，見 Claude 專案指示）。網頁用 token 自動找出它（`store.js` 的 `findRepo`）。不要把任何交易資料、截圖、金鑰放進這個公開 repo。
 - 使用者測試新功能時，有時會先在 claude.ai 的 artifact 版本試，確認後再移植到這裡。
 
 ## 注意
