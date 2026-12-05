@@ -780,7 +780,7 @@ function renderStats() {
   /* 手動出場（下單後自己按離場或被停損）的成績，只算有 man 的題目 */
   const mt = tr.filter(a => a.man);
   if (mt.length) { const k2 = el('div', 'kpis'); kps.push(k2);
-    [[frac(mt.filter(a => a.man.pts > 0).length, mt.length), '我的出場 賺錢'], [sg(mt.reduce((t, a) => t + a.man.r, 0) / mt.length), '我的出場 平均 R'], [frac(mt.filter(a => a.man.by === 'stop').length, mt.length), '我的出場 被停損']]
+    [[frac(mt.filter(a => a.man.pts > 0).length, mt.length), '我的出場 賺錢'], [sg(mt.reduce((t, a) => t + a.man.r, 0) / mt.length), '我的出場 平均 R'], [sg(mt.reduce((t, a) => t + a.man.pts, 0) / mt.length), '我的出場 平均點數'], [frac(mt.filter(a => a.man.by === 'stop').length, mt.length), '我的出場 被停損']]
       .forEach(([v, l]) => { const k = el('div', 'kpi'), vv = el('div', 'v', v && v.txt != null ? v.txt : String(v)); if (v && v.tip) { vv.title = v.tip; vv.classList.add('tip'); } k.append(vv, el('div', 'l', l)); k2.append(k); }); }
   const ov = sec('總覽'); kps.forEach(x => ov.append(x));
   /* 表格：依分組統計 */
