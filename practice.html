@@ -125,6 +125,7 @@ h1{font-size:20px;font-weight:500;margin:0}
 select.rps{font:13px var(--f-sans);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:3px 6px}
 .btn.buy{border-color:var(--bull);color:var(--bull)} .btn.sell{border-color:var(--bear);color:var(--bear)}
 .plan:empty{display:none}
+.plan .tlist{flex-basis:100%;display:flex;flex-direction:column;gap:2px}
 .tag{font:12px var(--f-sans);border:1px solid currentColor;border-radius:99px;padding:0 9px}
 .tag.bull{color:var(--bull)} .tag.bear{color:var(--bear)}
 .warn{color:var(--accent);font-family:var(--f-sans)}
@@ -539,7 +540,7 @@ async function loadQuestion(date, review, rp) {
   try {
     const [day, ...prior] = await Promise.all([dayData(date), ...pd.map(dayData)]);
     if (!day || prior.some(p => !p)) throw new Error('missing');
-    Q = { date, day, prior: prior.map((p, k) => ({ date: pd[k], ...p })), n: 1, revealed: false, rec: null, rp: rp ? { id: newId(), at: new Date().toISOString(), pos: null, trades: [], done: false } : null };
+    Q = { date, day, prior: prior.map((p, k) => ({ date: pd[k], ...p })), n: 1, revealed: false, rec: null, trades: [], rp: rp ? { id: newId(), at: new Date().toISOString(), pos: null, trades: [], done: false } : null };
     MMMODE = false;
     if (review) {
       const f = review.fav; Q.review = review; Q.n = Math.max(1, Math.min(f.n, day.b.length - 1));
@@ -587,20 +588,26 @@ async function save(rec) {
   try { await DB.doc('panswers/' + id).set(rec); } catch (e) { flash('作答沒有存成功（成績只在這次畫面裡）'); }
 }
 /* 下單＝用這根收盤進場，之後手動管理：一根一根按「下一根」，碰到 -1 自動停損，想出場就按「離場」（用當根收盤價）。
-   出場後照舊揭曉全天，固定目標 1MM／2MM／3MM 的結果也照算，記錄裡多一項 man（我的出場） */
+   出場只記錄（固定目標 1MM／2MM／3MM 的結果也照算，記錄裡多一項 man＝我的出場），不揭曉全天：清掉 MM，同一天繼續看、可以再做下一筆 */
 function order() {
   if (!Q || Q.revealed || Q.review) return;
   if (Q.pos) { closePos(Q.day.b[Q.n - 1][3], 'exit'); return; }
   const pl = plan(); if (!pl || pl.bad) return;
-  Q.pos = { n0: Q.n, dir: pl.dir, entry: pl.entry, lv: pl.lv, em: pl.em, counter: pl.counter, risk: pl.risk };
+  Q.pos = { mm: { ...Q.mm }, n0: Q.n, dir: pl.dir, entry: pl.entry, lv: pl.lv, em: pl.em, counter: pl.counter, risk: pl.risk };
   MMMODE = false; buildSeries(); renderQ();
 }
 function closePos(px, by) {
   const p = Q && Q.pos; if (!p) return; Q.pos = null;
   const pts = Math.round((px - p.entry) * p.dir * 100) / 100, res = simulate(Q.day.b, p.n0, p.lv, p.dir, p.entry);
-  save({ kind: 'trade', date: Q.date, n: p.n0, tf: TF, dir: p.dir, p0: Q.mm.p0, p1: Q.mm.p1, t0: Q.mm.t0, t1: Q.mm.t1, entry: p.entry, ema: p.em, counter: p.counter, res,
-    man: { by, n: Q.n, exit: px, pts, r: Math.round(pts / p.risk * 100) / 100 }, note: document.getElementById('note').value.trim(), at: new Date().toISOString() });
+  const rec = { kind: 'trade', date: Q.date, n: p.n0, tf: TF, dir: p.dir, p0: p.mm.p0, p1: p.mm.p1, t0: p.mm.t0, t1: p.mm.t1, entry: p.entry, ema: p.em, counter: p.counter, res,
+    man: { by, n: Q.n, exit: px, pts, r: Math.round(pts / p.risk * 100) / 100 }, note: document.getElementById('note').value.trim(), at: new Date().toISOString() };
+  if (Q.redo) rec.redo = true;
+  const id = newId(); ANS[id] = rec; Q.trades.push({ id, rec }); Q.mm = null; Q.hover = null; MMMODE = false;
+  document.getElementById('note').value = '';
+  buildSeries(); drawMM(); renderQ(); renderStats();
+  (async () => { try { await DB.doc('panswers/' + id).set(rec); } catch (e) { flash('作答沒有存成功（成績只在這次畫面裡）'); } })();
 }
+const manTxt = (r, i) => `第 ${i + 1} 筆　${DIRN[r.dir]} #${r.n} 進場 ${f2(r.entry)} → #${r.man.n} ${r.man.by === 'stop' ? '停損' : '離場'} ${f2(r.man.exit)}（${sg(r.man.pts)} 點，${sg(r.man.r)}R）`;
 function pass() {
   if (!Q || Q.revealed || Q.review) return;
   save({ kind: 'skip', date: Q.date, n: Q.n, tf: TF, after: afterMove(Q.day.b, Q.n), note: document.getElementById('note').value.trim(), at: new Date().toISOString() });
@@ -609,7 +616,7 @@ function pass() {
 function redo() {
   if (!Q || (!Q.revealed && !Q.review)) return;
   if (Q.review) showTab('play');
-  Object.assign(Q, { n: 1, revealed: false, rec: null, recId: null, mm: null, hover: null, redo: true, review: null, pos: null });
+  Object.assign(Q, { n: 1, revealed: false, rec: null, recId: null, mm: null, hover: null, redo: true, review: null, pos: null, trades: [] });
   MMMODE = false; chart.priceScale('right').applyOptions({ autoScale: true }); AUTOSYNC();
   buildSeries(); drawMM(); frame(); renderQ();
 }
@@ -719,6 +726,8 @@ function renderQ() {
     pe.append(el('span', null, `進場 ${f2(pl.entry)}（#${Q.n} 收盤）`), el('span', 'no', `停損 -1 ${f2(pl.lv[-1])}（${f2(Math.abs(pl.risk))} 點）`), el('span', 'ok', `1MM ${f2(pl.lv[2])}（${pl.r2.toFixed(2)}R）`), el('span', 'ok', `2MM ${f2(pl.lv[3])}（${pl.r3.toFixed(2)}R）`), el('span', 'ok', `3MM ${f2(pl.lv[4])}（${pl.r4.toFixed(2)}R）`));
     if (pl.bad) pe.append(el('span', 'warn', pl.bad + '，請重畫'));
   }
+  /* 這題已記錄的單（出場後 MM 清掉，可以繼續做下一筆） */
+  if (!Q.revealed && !Q.review && Q.trades && Q.trades.length) { const tl = el('div', 'tlist'); Q.trades.forEach((t, i) => tl.append(el('span', t.rec.man.pts > 0 ? 'ok' : t.rec.man.pts < 0 ? 'no' : '', manTxt(t.rec, i)))); pe.append(tl); }
   const box = document.getElementById('res'); box.className = 'res' + (Q.revealed ? ' on' : '') + (RESMIN ? ' min' : ''); box.innerHTML = '';
   if (!Q.revealed) return;
   /* 第一行（結論）固定顯示；其他細節可以收起，避免擋到 K 線 */
@@ -727,7 +736,10 @@ function renderQ() {
   box.append(top, body);
   let first = true; const res = { append: (...xs) => xs.forEach(x => { if (first) { top.append(x, mb2); first = false; } else body.append(x); }) };
   const r = Q.rec, tagRedo = Q.redo ? '（重做，不計成績）' : '';
-  if (r && r.kind === 'trade') {
+  /* 這題做過的每一筆（同一天可以做好幾筆）；不只一筆時第一行是合計 */
+  const trs = (Q.trades || []).map(t => t.rec).concat(r && r.kind === 'trade' ? [r] : []);
+  if (trs.length > 1) { const tp = trs.reduce((t, a) => t + a.man.pts, 0), tr2 = trs.reduce((t, a) => t + a.man.r, 0); res.append(el('div', 'verdict ' + (tp > 0 ? 'ok' : tp < 0 ? 'no' : ''), `${tagRedo}這題做了 ${trs.length} 筆，合計 ${sg(tp)} 點（${sg(tr2)}R）`)); }
+  trs.forEach((r, i) => {
     const o2 = r.res.t2, o3 = r.res.t3, o4 = r.res.t4;
     const m = r.man, vc = m ? (m.pts > 0 ? 'ok' : m.pts < 0 ? 'no' : '') : (o2.t === 'win' ? 'ok' : o2.t === 'stop' ? 'no' : '');
     res.append(el('div', 'verdict ' + vc, `${tagRedo}${DIRN[r.dir]}${r.counter ? '（逆 EMA20）' : ''}，#${r.n} 進場 ${f2(r.entry)}`));
@@ -736,10 +748,12 @@ function renderQ() {
     [['目標 1MM', o2], ['目標 2MM', o3], ['目標 3MM', o4]].filter(x => x[1]).forEach(([k, o]) => ul.append(el('li', null, `${k}：${outTxt(o)}${o.t !== 'stop' && o.mae != null ? `　最大回撤 ${o.mae.toFixed(2)}R（${f2(o.maePts)} 點）` : ''}${o.t === 'win' ? (o.back ? `　未停利會在 #${o.back} 觸發停損` : '　未停利也不會觸發停損') : ''}`)));
     res.append(ul);
     res.append(el('div', 'facts', `MM 0＝${f2(r.p0)}、1＝${f2(r.p1)}　停損距離 ${f2(r.res.risk)} 點`), el('div', 'facts', `停損前最遠走到 MM ${r.res.far.toFixed(2)}　進場時 EMA20 ${r.ema != null ? f2(r.ema) : '—'}`));
-  } else if (r && r.kind === 'skip') {
+    if (Q.trades && Q.trades.length) res.append(el('div', 'hint', r.note ? `理由：${r.note}` : '沒有寫理由'));
+  });
+  if (r && r.kind === 'skip') {
     res.append(el('div', 'verdict', `${tagRedo}你在 #${r.n} 選了不做`));
     res.append(el('div', 'facts', `之後到收盤（相對 #${r.n} 收盤）：最高 +${f2(r.after.up)} 點、最低 -${f2(r.after.dn)} 點`));
-  } else {
+  } else if (!trs.length) {
     const a = afterMove(Q.day.b, Q.n);
     res.append(el('div', 'verdict', '沒有作答，不計分'));
     res.append(el('div', 'facts', `之後到收盤（相對 #${Q.n} 收盤）：最高 +${f2(a.up)} 點、最低 -${f2(a.dn)} 點`));
@@ -1009,7 +1023,7 @@ applyTheme();
   if (!window.LightweightCharts) { document.getElementById('loading').textContent = '圖表元件載入失敗，重新整理再試一次。'; return; }
   try { INDEX = ((snap(await DB.doc('pmeta/index').get()) || {}).days || []).slice().sort(); } catch (e) { INDEX = []; if (window.MJ && MJ.status.error) { document.getElementById('loading').textContent = '讀不到資料：' + MJ.status.error; return; } }
   if (INDEX.length <= DAYS_BEFORE) { document.getElementById('loading').textContent = '還沒有練習用的 K 線資料。'; return; }
-  DB.collection('panswers').onSnapshot((q) => { const m = {}; q.docs.forEach(d => { m[d.id] = d.data(); }); ANS = Object.assign(m, Q && Q.recId ? { [Q.recId]: Q.rec } : {}); renderStats(); }, () => {});
+  DB.collection('panswers').onSnapshot((q) => { const m = {}; q.docs.forEach(d => { m[d.id] = d.data(); }); ANS = Object.assign(m, ...((Q && Q.trades) || []).map(t => ({ [t.id]: t.rec })), Q && Q.recId ? { [Q.recId]: Q.rec } : {}); renderStats(); }, () => {});
   DB.collection('pfavs').onSnapshot((q) => { const m = {}; q.docs.forEach(d => { m[d.id] = d.data(); }); FAVS = m; renderFavs(); }, () => {});
   DB.collection('preplay').onSnapshot((q) => { const m = {}; q.docs.forEach(d => { m[d.id] = d.data(); }); RPS = Object.assign(m, Q && Q.rp && Q.rp.trades.length ? { [Q.rp.id]: rpRec() } : {}); if (Q && Q.rp) { rpFillDays(); renderQ(); } }, () => {});
   shell();
