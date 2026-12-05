@@ -560,6 +560,8 @@ const maxN = () => Q.rp ? Q.day.b.length : Math.min(79, Q.day.b.length - 1);
 function nextBar() { if (!Q || Q.revealed || Q.review || Q.n >= maxN() || TF !== 5) return;
   if (Q.rp && Q.rp.pos && !Q.rp.pos.stopOk) { setMsg('先拖曳紅色虛線設定停損，才能看下一根'); return; }
   Q.n++;
+  /* 練習持倉中：新的這根碰到 -1 就停損出場（跳空越過就用開盤價） */
+  if (Q.pos && !Q.rp) { const p = Q.pos, b = Q.day.b[Q.n - 1]; if (p.dir > 0 ? b[2] <= p.lv[-1] : b[1] >= p.lv[-1]) { closePos(p.dir > 0 ? Math.min(p.lv[-1], b[0]) : Math.max(p.lv[-1], b[0]), 'stop'); return; } }
   /* 複測持倉中：新的這根碰到停損就用停損價出場（跳空越過停損就用開盤價） */
   if (Q.rp && Q.rp.pos) { const p = Q.rp.pos, b = Q.day.b[Q.n - 1]; if (p.dir > 0 ? b[2] <= p.stop : b[1] >= p.stop) rpClose(p.dir > 0 ? Math.min(p.stop, b[0]) : Math.max(p.stop, b[0]), 'stop'); }
   buildSeries(); renderQ();
@@ -584,10 +586,20 @@ async function save(rec) {
   buildSeries(); frame(); renderQ(); renderStats();
   try { await DB.doc('panswers/' + id).set(rec); } catch (e) { flash('作答沒有存成功（成績只在這次畫面裡）'); }
 }
+/* 下單＝用這根收盤進場，之後手動管理：一根一根按「下一根」，碰到 -1 自動停損，想出場就按「離場」（用當根收盤價）。
+   出場後照舊揭曉全天，固定目標 1MM／2MM／3MM 的結果也照算，記錄裡多一項 man（我的出場） */
 function order() {
-  const pl = plan(); if (!pl || pl.bad || Q.revealed || Q.review) return;
-  const res = simulate(Q.day.b, Q.n, pl.lv, pl.dir, pl.entry);
-  save({ kind: 'trade', date: Q.date, n: Q.n, tf: TF, dir: pl.dir, p0: Q.mm.p0, p1: Q.mm.p1, t0: Q.mm.t0, t1: Q.mm.t1, entry: pl.entry, ema: pl.em, counter: pl.counter, res, note: document.getElementById('note').value.trim(), at: new Date().toISOString() });
+  if (!Q || Q.revealed || Q.review) return;
+  if (Q.pos) { closePos(Q.day.b[Q.n - 1][3], 'exit'); return; }
+  const pl = plan(); if (!pl || pl.bad) return;
+  Q.pos = { n0: Q.n, dir: pl.dir, entry: pl.entry, lv: pl.lv, em: pl.em, counter: pl.counter, risk: pl.risk };
+  MMMODE = false; buildSeries(); renderQ();
+}
+function closePos(px, by) {
+  const p = Q && Q.pos; if (!p) return; Q.pos = null;
+  const pts = Math.round((px - p.entry) * p.dir * 100) / 100, res = simulate(Q.day.b, p.n0, p.lv, p.dir, p.entry);
+  save({ kind: 'trade', date: Q.date, n: p.n0, tf: TF, dir: p.dir, p0: Q.mm.p0, p1: Q.mm.p1, t0: Q.mm.t0, t1: Q.mm.t1, entry: p.entry, ema: p.em, counter: p.counter, res,
+    man: { by, n: Q.n, exit: px, pts, r: Math.round(pts / p.risk * 100) / 100 }, note: document.getElementById('note').value.trim(), at: new Date().toISOString() });
 }
 function pass() {
   if (!Q || Q.revealed || Q.review) return;
@@ -597,7 +609,7 @@ function pass() {
 function redo() {
   if (!Q || (!Q.revealed && !Q.review)) return;
   if (Q.review) showTab('play');
-  Object.assign(Q, { n: 1, revealed: false, rec: null, recId: null, mm: null, hover: null, redo: true, review: null });
+  Object.assign(Q, { n: 1, revealed: false, rec: null, recId: null, mm: null, hover: null, redo: true, review: null, pos: null });
   MMMODE = false; chart.priceScale('right').applyOptions({ autoScale: true }); AUTOSYNC();
   buildSeries(); drawMM(); frame(); renderQ();
 }
@@ -615,7 +627,7 @@ async function addFav() {
 }
 async function delFav(id) { delete FAVS[id]; renderFavs(); try { await DB.doc('pfavs/' + id).delete(); } catch (e) {} }
 function revealOnly() { if (!Q || Q.revealed) return; Q.revealed = true; MMMODE = false; buildSeries(); frame(); renderQ(); }
-function toggleMM() { if (!Q || Q.revealed || Q.review) return; MMMODE = !MMMODE; Q.hover = null; if (MMMODE) Q.mm = null; drawMM(); renderQ(); }
+function toggleMM() { if (!Q || Q.revealed || Q.review || Q.pos) return; MMMODE = !MMMODE; Q.hover = null; if (MMMODE) Q.mm = null; drawMM(); renderQ(); }
 
 /* ---------- 畫面 ---------- */
 const main = document.getElementById('main');
@@ -678,7 +690,7 @@ function renderQ() {
   if (Q.rp) { renderRP(); return; }
   document.getElementById('qno').textContent = Q.review ? '收藏回看' : `第 ${qCount} 題`;
   document.getElementById('qbar').textContent = Q.revealed ? `${mdw(Q.date)}　開盤 ${tpe(openUtc(Q.date))}` : Q.review ? `${mdw(Q.date)}　當時看到 #${Q.n}` : (Q.redo ? '重做（不計成績）　' : '') + `已看 #${Q.n}`;
-  setMsg(Q.review ? '收藏當時的畫面；要練同一張圖請按「重做這題」' : Q.revealed ? '' : MMMODE ? (Q.mm && Q.mm.p0 != null ? '再點 1（這段走勢的終點）' : '在圖上點 0（這段走勢的起點）') : (Q.n >= maxN() ? '已到收盤前最後一根，畫 MM 下單或選不做' : Q.n > N90 ? '已過開盤 90 分鐘' : '先問自己：背景？力道？結構？'));
+  setMsg(Q.review ? '收藏當時的畫面；要練同一張圖請按「重做這題」' : Q.revealed ? '' : Q.pos ? (Q.n >= maxN() ? '已到收盤前最後一根，請按「離場」' : '持倉中：按「下一根」看走勢，碰到 -1 會自動停損；想出場就按「離場」（用這根收盤價）') : MMMODE ? (Q.mm && Q.mm.p0 != null ? '再點 1（這段走勢的終點）' : '在圖上點 0（這段走勢的起點）') : (Q.n >= maxN() ? '已到收盤前最後一根，畫 MM 下單或選不做' : Q.n > N90 ? '已過開盤 90 分鐘' : '先問自己：背景？力道？結構？'));
   const nx = document.getElementById('next');
   nx.textContent = TF !== 5 ? '切回 5 分才能下一根' : (Q.n >= maxN() ? '已到最後' : `下一根 #${Q.n + 1}`); nx.disabled = Q.revealed || !!Q.review || Q.n >= maxN() || TF !== 5;
   const sk = document.getElementById('skip'); sk.disabled = false; sk.textContent = Q.revealed ? '下一題' : '換一題'; sk.className = 'btn sm pq' + (Q.revealed ? ' pri' : '');
@@ -686,18 +698,22 @@ function renderQ() {
   /* 收藏回看：只留「取消收藏」和「重做這題」 */
   ['skip', 'next', 'mmb', 'ord', 'pass', 'peek'].forEach(k => { document.getElementById(k).hidden = !!Q.review; });
   nx.hidden = !!Q.review || Q.revealed;
-  const mb = document.getElementById('mmb'); mb.disabled = Q.revealed || !!Q.review; mb.textContent = MMMODE ? '取消畫 MM' : (Q.mm && Q.mm.p1 != null ? '重畫 MM' : '畫 MM'); mb.classList.toggle('on', MMMODE);
-  const pl = plan(), ob = document.getElementById('ord'); ob.disabled = Q.revealed || !!Q.review || !pl || !!pl.bad;
-  document.getElementById('pass').disabled = Q.revealed || !!Q.review;
+  const mb = document.getElementById('mmb'); mb.disabled = Q.revealed || !!Q.review || !!Q.pos; mb.textContent = MMMODE ? '取消畫 MM' : (Q.mm && Q.mm.p1 != null ? '重畫 MM' : '畫 MM'); mb.classList.toggle('on', MMMODE);
+  const pl = plan(), ob = document.getElementById('ord'); ob.disabled = Q.revealed || !!Q.review || (!Q.pos && (!pl || !!pl.bad)); ob.textContent = Q.pos ? '離場' : '下單';
+  document.getElementById('pass').disabled = Q.revealed || !!Q.review || !!Q.pos;
   /* 收藏按鈕：練習時存快照；收藏回看時變成「取消收藏」 */
   const fv = document.getElementById('favb'), fon = Q.favSig === favSig();
   fv.disabled = false; fv.textContent = fon ? '★ 已收藏' : '☆ 收藏'; fv.classList.toggle('on', fon); fv.setAttribute('aria-pressed', String(fon));
   if (Q.review) { fv.textContent = Q.review.gone ? '已取消收藏' : '取消收藏'; fv.disabled = !!Q.review.gone; fv.classList.remove('on'); }
-  document.getElementById('peek').disabled = Q.revealed;
+  document.getElementById('peek').disabled = Q.revealed || !!Q.pos;
   document.getElementById('chart').style.cursor = MMMODE ? 'crosshair' : '';
   const note = document.getElementById('note'); note.disabled = Q.revealed || !!Q.review; if (!Q.revealed && !Q.review && Q.n === 1 && !Q.mm) note.value = '';
   const pe = document.getElementById('plan'); pe.innerHTML = '';
-  if (pl && !Q.revealed) {
+  if (Q.pos && !Q.revealed) {
+    const p = Q.pos, c = Q.day.b[Q.n - 1][3], pts = (c - p.entry) * p.dir;
+    pe.append(el('span', p.dir > 0 ? 'tag bull' : 'tag bear', DIRN[p.dir] + ' 持倉中'), el('span', null, `進場 ${f2(p.entry)}（#${p.n0} 收盤）`), el('span', 'no', `停損 -1 ${f2(p.lv[-1])}`),
+      el('span', 'ok', `1MM ${f2(p.lv[2])}`), el('span', 'ok', `2MM ${f2(p.lv[3])}`), el('span', pts >= 0 ? 'ok' : 'no', `帳面 ${sg(pts)} 點（${sg(pts / p.risk)}R）`));
+  } else if (pl && !Q.revealed) {
     pe.append(el('span', pl.dir > 0 ? 'tag bull' : 'tag bear', DIRN[pl.dir]));
     if (pl.counter) pe.append(el('span', 'tag ctr', '逆 EMA20'));
     pe.append(el('span', null, `進場 ${f2(pl.entry)}（#${Q.n} 收盤）`), el('span', 'no', `停損 -1 ${f2(pl.lv[-1])}（${f2(Math.abs(pl.risk))} 點）`), el('span', 'ok', `1MM ${f2(pl.lv[2])}（${pl.r2.toFixed(2)}R）`), el('span', 'ok', `2MM ${f2(pl.lv[3])}（${pl.r3.toFixed(2)}R）`), el('span', 'ok', `3MM ${f2(pl.lv[4])}（${pl.r4.toFixed(2)}R）`));
@@ -713,8 +729,10 @@ function renderQ() {
   const r = Q.rec, tagRedo = Q.redo ? '（重做，不計成績）' : '';
   if (r && r.kind === 'trade') {
     const o2 = r.res.t2, o3 = r.res.t3, o4 = r.res.t4;
-    res.append(el('div', 'verdict ' + (o2.t === 'win' ? 'ok' : o2.t === 'stop' ? 'no' : ''), `${tagRedo}${DIRN[r.dir]}${r.counter ? '（逆 EMA20）' : ''}，#${r.n} 進場 ${f2(r.entry)}`));
+    const m = r.man, vc = m ? (m.pts > 0 ? 'ok' : m.pts < 0 ? 'no' : '') : (o2.t === 'win' ? 'ok' : o2.t === 'stop' ? 'no' : '');
+    res.append(el('div', 'verdict ' + vc, `${tagRedo}${DIRN[r.dir]}${r.counter ? '（逆 EMA20）' : ''}，#${r.n} 進場 ${f2(r.entry)}`));
     const ul = el('ul', 'outs');
+    if (m) ul.append(el('li', m.pts > 0 ? 'ok' : m.pts < 0 ? 'no' : '', `我的出場：#${m.n} ${m.by === 'stop' ? '停損' : '離場'} ${f2(m.exit)}（${sg(m.pts)} 點，${sg(m.r)}R）`));
     [['目標 1MM', o2], ['目標 2MM', o3], ['目標 3MM', o4]].filter(x => x[1]).forEach(([k, o]) => ul.append(el('li', null, `${k}：${outTxt(o)}${o.t !== 'stop' && o.mae != null ? `　最大回撤 ${o.mae.toFixed(2)}R（${f2(o.maePts)} 點）` : ''}${o.t === 'win' ? (o.back ? `　未停利會在 #${o.back} 觸發停損` : '　未停利也不會觸發停損') : ''}`)));
     res.append(ul);
     res.append(el('div', 'facts', `MM 0＝${f2(r.p0)}、1＝${f2(r.p1)}　停損距離 ${f2(r.res.risk)} 點`), el('div', 'facts', `停損前最遠走到 MM ${r.res.far.toFixed(2)}　進場時 EMA20 ${r.ema != null ? f2(r.ema) : '—'}`));
@@ -744,6 +762,11 @@ function renderStats() {
   let kp = el('div', 'kpis'); const kps = [kp];
   [[all.length, '題數'], [`${tr.length}／${sk.length}`, '下單／不做'], [frac(win(tr, 't2'), has(tr, 't2').length), '目標 1MM 達成'], [avgR(tr, 't2'), '目標 1MM 平均 R'], [frac(back(tr, 't2'), win(tr, 't2')), '到 1MM 後回 -1'], [maeAvg(tr, 't2'), '到 1MM 前平均回撤'], [maeMax(tr, 't2'), '到 1MM 前最大回撤'], [frac(win(tr, 't3'), has(tr, 't3').length), '目標 2MM 達成'], [avgR(tr, 't3'), '目標 2MM 平均 R'], [frac(back(tr, 't3'), win(tr, 't3')), '到 2MM 後回 -1'], [maeAvg(tr, 't3'), '到 2MM 前平均回撤'], [maeMax(tr, 't3'), '到 2MM 前最大回撤'], [frac(win(tr, 't4'), has(tr, 't4').length), '目標 3MM 達成'], [avgR(tr, 't4'), '目標 3MM 平均 R'], [frac(back(tr, 't4'), win(tr, 't4')), '到 3MM 後回 -1'], [maeAvg(tr, 't4'), '到 3MM 前平均回撤'], [maeMax(tr, 't4'), '到 3MM 前最大回撤']]
     .forEach(([v, l], i) => { if (i === 2 || i === 7 || i === 12) { kp = el('div', 'kpis'); kps.push(kp); } const k = el('div', 'kpi'), vv = el('div', 'v', v && v.txt != null ? v.txt : String(v)); if (v && v.tip) { vv.title = v.tip; vv.classList.add('tip'); } k.append(vv, el('div', 'l', l)); kp.append(k); });
+  /* 手動出場（下單後自己按離場或被停損）的成績，只算有 man 的題目 */
+  const mt = tr.filter(a => a.man);
+  if (mt.length) { const k2 = el('div', 'kpis'); kps.push(k2);
+    [[frac(mt.filter(a => a.man.pts > 0).length, mt.length), '我的出場 賺錢'], [sg(mt.reduce((t, a) => t + a.man.r, 0) / mt.length), '我的出場 平均 R'], [frac(mt.filter(a => a.man.by === 'stop').length, mt.length), '我的出場 被停損']]
+      .forEach(([v, l]) => { const k = el('div', 'kpi'), vv = el('div', 'v', v && v.txt != null ? v.txt : String(v)); if (v && v.tip) { vv.title = v.tip; vv.classList.add('tip'); } k.append(vv, el('div', 'l', l)); k2.append(k); }); }
   const ov = sec('總覽'); kps.forEach(x => ov.append(x));
   /* 表格：依分組統計 */
   const table = (rows) => { const t = el('table'), w = el('div', 'scroll');
@@ -761,9 +784,9 @@ function renderStats() {
   /* 最近 20 題 */
   const t3 = el('table'), wr = el('div', 'scroll');
   const short = (o) => o.t === 'win' ? `✓ ${sg(o.r, 1)}R${o.mae != null ? `（撤 ${o.mae.toFixed(1)}R）` : ''}${o.back ? '，後回 -1' : ''}` : o.t === 'stop' ? '✗ -1R' : `收 ${sg(o.r, 1)}R`;
-  t3.innerHTML = '<tr><th></th><th>日期</th><th class="n">作答</th><th>動作</th><th>目標 1MM</th><th>目標 2MM</th><th>目標 3MM</th><th>理由</th></tr>' + all.slice(0, 20).map(a => a.kind === 'trade'
-    ? `<tr><td></td><td>${mdw(a.date)}</td><td class="n">#${a.n}</td><td class="${a.dir > 0 ? 'ok' : 'no'}">${DIRN[a.dir]}${a.counter ? '・逆EMA' : ''}</td><td>${short(a.res.t2)}</td><td>${short(a.res.t3)}</td><td>${a.res.t4 ? short(a.res.t4) : '—'}</td><td></td></tr>`
-    : `<tr><td></td><td>${mdw(a.date)}</td><td class="n">#${a.n}</td><td>不做</td><td colspan="3" class="hint">之後 +${f2(a.after.up)}／-${f2(a.after.dn)} 點</td><td></td></tr>`).join('');
+  t3.innerHTML = '<tr><th></th><th>日期</th><th class="n">作答</th><th>動作</th><th>我的出場</th><th>目標 1MM</th><th>目標 2MM</th><th>目標 3MM</th><th>理由</th></tr>' + all.slice(0, 20).map(a => a.kind === 'trade'
+    ? `<tr><td></td><td>${mdw(a.date)}</td><td class="n">#${a.n}</td><td class="${a.dir > 0 ? 'ok' : 'no'}">${DIRN[a.dir]}${a.counter ? '・逆EMA' : ''}</td><td class="${a.man ? (a.man.pts > 0 ? 'ok' : a.man.pts < 0 ? 'no' : '') : ''}">${a.man ? `${a.man.by === 'stop' ? '停損' : '離場'} ${sg(a.man.r, 1)}R` : '—'}</td><td>${short(a.res.t2)}</td><td>${short(a.res.t3)}</td><td>${a.res.t4 ? short(a.res.t4) : '—'}</td><td></td></tr>`
+    : `<tr><td></td><td>${mdw(a.date)}</td><td class="n">#${a.n}</td><td>不做</td><td colspan="4" class="hint">之後 +${f2(a.after.up)}／-${f2(a.after.dn)} 點</td><td></td></tr>`).join('');
   all.slice(0, 20).forEach((a, i) => { const row = t3.rows[i + 1]; row.cells[row.cells.length - 1].textContent = a.note || ''; });
   wr.append(t3); sec('最近 20 題').append(wr);
   box.append(RULES);
