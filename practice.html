@@ -326,6 +326,8 @@ function drawMMCanvas(target) {
       g.fillStyle = k === .5 ? cT : col; g.fillText(`${k}（${f2(pr)}）`, l - 6 * hr, y);
     });
     g.setLineDash([]);
+    /* MM 高度（0 到 1 差幾點）：寫在框右邊、0 和 1 的中間，拉的時候跟著變 */
+    if (end && u) { const y0 = Y(Q.mm.p0), y1 = Y(tick(Q.mm.p0 + u)); if (y0 != null && y1 != null) { g.textAlign = 'left'; g.fillStyle = cI; g.fillText(`MM ${f2(tick(Math.abs(u)))} 點`, r + 6 * hr, (y0 + y1) / 2); } }
   });
   if (Q.mm.p1 != null) { const ys = ks.map(k => ema.priceToCoordinate(tick(Q.mm.p0 + u * k))).filter(y => y != null); if (ys.length) MMRECT = { x: L, L: L - 95, R, T: Math.min(...ys), B: Math.max(...ys) }; }
 }
