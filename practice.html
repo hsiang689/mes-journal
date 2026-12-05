@@ -24,6 +24,7 @@
   panswers: { file: 'practice/answers.json' },
   pfavs: { file: 'practice/favs.json' },
   preplay: { file: 'practice/replay.json' },                 // 複測紀錄
+  parchive: { dir: 'practice/archive/', lazy: true },         // 清除成績前封存的每一輪成績
   jdays: { dir: 'data/days/', lazy: true, ro: true },        // 每日檢討的交易日（只讀，複測時拿實際損益來比）
 } };</script>
 <script src="store.js"></script>
@@ -761,10 +762,16 @@ function renderQ() {
   }
   if (r && Q.recId) res.append(el('div', 'hint', r.note ? `理由：${r.note}` : '沒有寫理由'));
 }
-/* 成績右上角「清除成績」：刪掉全部作答紀錄（收藏、複測不動）；按兩下才會刪，第一下 5 秒內沒再按就恢復 */
-let RSTARM = false, RSTT = null;
+/* 成績右上角「清除成績」：先把全部作答紀錄封存一份（parchive，一輪一份，之後可以比較有沒有進步），封存成功才清除；
+   收藏、複測不動；按兩下才會動作，第一下 5 秒內沒再按就恢復 */
+let RSTARM = false, RSTT = null, RSTMSG = '';
 async function resetStats() {
-  const ids = Object.keys(ANS); ANS = {};
+  const ids = Object.keys(ANS); if (!ids.length) return;
+  const at = new Date().toISOString(), aid = at.slice(0, 10) + '-' + newId();
+  RSTMSG = '封存中…'; renderStats();
+  try { await DB.doc('parchive/' + aid).set({ at, count: ids.length, answers: JSON.parse(JSON.stringify(ANS)) }); }
+  catch (e) { RSTMSG = '封存沒有成功，成績沒有清除'; renderStats(); setTimeout(() => { RSTMSG = ''; renderStats(); }, 5000); return; }
+  RSTMSG = ''; ANS = {};
   if (Q) { Q.trades = []; Q.rec = null; Q.recId = null; }
   renderStats(); if (Q && !Q.rp) renderQ();
   await Promise.all(ids.map(id => Promise.resolve().then(() => DB.doc('panswers/' + id).delete()).catch(() => {})));
@@ -792,7 +799,7 @@ function renderStats() {
     [[frac(mt.filter(a => a.man.pts > 0).length, mt.length), '我的出場 賺錢'], [sg(mt.reduce((t, a) => t + a.man.r, 0) / mt.length), '我的出場 平均 R'], [sg(mt.reduce((t, a) => t + a.man.pts, 0) / mt.length), '我的出場 平均點數'], [frac(mt.filter(a => a.man.by === 'stop').length, mt.length), '我的出場 被停損']]
       .forEach(([v, l]) => { const k = el('div', 'kpi'), vv = el('div', 'v', v && v.txt != null ? v.txt : String(v)); if (v && v.tip) { vv.title = v.tip; vv.classList.add('tip'); } k.append(vv, el('div', 'l', l)); k2.append(k); }); }
   const ov = sec('總覽'); kps.forEach(x => ov.append(x));
-  const rb = el('button', 'btn sm rst' + (RSTARM ? ' dng' : ''), RSTARM ? '再按一次：全部刪除（無法復原）' : '清除成績'); rb.type = 'button';
+  const rb = el('button', 'btn sm rst' + (RSTARM ? ' dng' : ''), RSTMSG || (RSTARM ? '再按一次：封存後清除' : '清除成績')); rb.type = 'button'; rb.disabled = !!RSTMSG;
   rb.addEventListener('click', () => { clearTimeout(RSTT); if (!RSTARM) { RSTARM = true; RSTT = setTimeout(() => { RSTARM = false; renderStats(); }, 5000); renderStats(); return; } RSTARM = false; resetStats(); });
   ov.querySelector('h2').append(rb);
   /* 表格：依分組統計 */
